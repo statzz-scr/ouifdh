@@ -26,11 +26,12 @@ jobs:
             brew install xcodegen
           fi
 
-      - name: Generate Xcode Project
-        run: xcodegen generate
-
-      - name: Build unsigned .app
+      - name: Generate Xcode Project & Build unsigned .ipa
         run: |
+          PROJECT_DIR=$(dirname "$(find . -name "project.yml" -print -quit)")
+          echo "Found project.yml in: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          xcodegen generate
           xcodebuild clean build \
             -project SpatialVisionOS.xcodeproj \
             -scheme SpatialVisionOS \
@@ -40,12 +41,9 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
-
-      - name: Package unsigned .ipa
-        run: |
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/SpatialVisionOS.app Payload/
-          zip -r SpatialVisionOS-unsigned.ipa Payload
+          zip -r "$GITHUB_WORKSPACE/SpatialVisionOS-unsigned.ipa" Payload
           rm -rf Payload
 
       - name: Upload IPA Artifact

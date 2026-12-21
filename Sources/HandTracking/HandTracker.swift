@@ -4,6 +4,8 @@ import ARKit
 import Combine
 import CoreGraphics
 
+/// Hand tracker using palm-normalized pinch hysteresis & exponential time-based smoothing
+/// modeled directly on vrmonitor/public/gesture.js for rock-solid, jitter-free control.
 final class HandTracker: ObservableObject {
     /// Normalized cursor position in viewport coordinates (0...1, top-left origin).
     @Published var cursorPosition: CGPoint?
@@ -20,14 +22,14 @@ final class HandTracker: ObservableObject {
         return req
     }()
 
-    // Pinch hysteresis thresholds (normalized image distance)
-    private let pinchStartThreshold: CGFloat = 0.048
-    private let pinchEndThreshold: CGFloat = 0.072
+    // Exact palm-normalized hysteresis thresholds from vrmonitor/public/gesture.js
+    private let pinchStartRatio: CGFloat = 0.25
+    private let pinchEndRatio: CGFloat = 0.42
     private var wasPinching = false
 
-    // Smoothing
+    // Time-based exponential smoothing (55ms time constant)
     private var smoothedPoint: CGPoint?
-    private let smoothingFactor: CGFloat = 0.28
+    private var lastUpdateMs: Double = 0
 
     func process(frame: ARFrame) {
         guard !isProcessing else { return }
@@ -35,57 +37,72 @@ final class HandTracker: ObservableObject {
 
         let pixelBuffer = frame.capturedImage
         let depthMap = (frame.smoothedSceneDepth ?? frame.sceneDepth)?.depthMap
+        let nowMs = frame.timestamp * 1000.0
 
         processingQueue.async { [weak self] in
             guard let self else { return }
             defer { self.isProcessing = false }
 
-            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .right, options: [:])
+            // ARFrame in landscape uses .up orientation for natural horizontal alignment
+            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
             do {
                 try handler.perform([self.handPoseRequest])
                 guard let observation = self.handPoseRequest.results?.first else {
-                    self.wasPinching = false
-                    self.smoothedPoint = nil
-                    DispatchQueue.main.async {
-                        self.cursorPosition = nil
-                        self.isPinching = false
-                        self.handDepthMeters = nil
+                    if nowMs - self.lastUpdateMs > 200 {
+                        self.wasPinching = false
+                        self.smoothedPoint = nil
+                        DispatchQueue.main.async {
+                            self.cursorPosition = nil
+                            self.isPinching = false
+                            self.handDepthMeters = nil
+                        }
                     }
                     return
                 }
 
                 let thumbTip = try observation.recognizedPoint(.thumbTip)
                 let indexTip = try observation.recognizedPoint(.indexTip)
+                let wrist = try observation.recognizedPoint(.wrist)
+                let middleMCP = try observation.recognizedPoint(.middleMCP)
 
-                guard thumbTip.confidence > 0.35, indexTip.confidence > 0.35 else {
-                    DispatchQueue.main.async {
-                        self.isPinching = false
-                    }
+                guard thumbTip.confidence > 0.45,
+                      indexTip.confidence > 0.45,
+                      wrist.confidence > 0.35,
+                      middleMCP.confidence > 0.35 else {
                     return
                 }
 
-                // Vision coordinates are bottom-left origin; convert to top-left origin.
-                let rawIndex = CGPoint(x: indexTip.location.x, y: 1.0 - indexTip.location.y)
-                let dx = thumbTip.location.x - indexTip.location.x
-                let dy = thumbTip.location.y - indexTip.location.y
-                let pinchDistance = hypot(dx, dy)
+                // Palm size normalizes pinch threshold regardless of hand distance
+                let palm = max(0.05, hypot(wrist.location.x - middleMCP.location.x, wrist.location.y - middleMCP.location.y))
+                let pinchDist = hypot(thumbTip.location.x - indexTip.location.x, thumbTip.location.y - indexTip.location.y)
+                let pinchRatio = pinchDist / palm
 
                 let currentlyPinching: Bool
                 if self.wasPinching {
-                    currentlyPinching = pinchDistance < self.pinchEndThreshold
+                    currentlyPinching = pinchRatio < self.pinchEndRatio
                 } else {
-                    currentlyPinching = pinchDistance < self.pinchStartThreshold
+                    currentlyPinching = pinchRatio < self.pinchStartRatio
                 }
                 self.wasPinching = currentlyPinching
 
+                // Midpoint between thumb & index tip (converted from bottom-left to top-left origin)
+                let midX = (thumbTip.location.x + indexTip.location.x) * 0.5
+                let midY = 1.0 - (thumbTip.location.y + indexTip.location.y) * 0.5
+                let rawPoint = CGPoint(x: midX, y: midY)
+
+                // Time-based exponential smoothing matching vrmonitor/public/gesture.js
+                let dt = max(0, nowMs - self.lastUpdateMs)
+                self.lastUpdateMs = nowMs
+                let gain = CGFloat(1.0 - exp(-dt / 55.0))
+
                 let nextPoint: CGPoint
-                if let prev = self.smoothedPoint {
+                if let prev = self.smoothedPoint, dt < 200 {
                     nextPoint = CGPoint(
-                        x: prev.x + (rawIndex.x - prev.x) * self.smoothingFactor,
-                        y: prev.y + (rawIndex.y - prev.y) * self.smoothingFactor
+                        x: prev.x + (rawPoint.x - prev.x) * gain,
+                        y: prev.y + (rawPoint.y - prev.y) * gain
                     )
                 } else {
-                    nextPoint = rawIndex
+                    nextPoint = rawPoint
                 }
                 self.smoothedPoint = nextPoint
 
@@ -97,7 +114,7 @@ final class HandTracker: ObservableObject {
                     self.handDepthMeters = sampledDepth
                 }
             } catch {
-                // Keep previous state gently without spamming logs
+                // Ignore transient frame errors
             }
         }
     }

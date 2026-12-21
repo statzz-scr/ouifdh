@@ -4,31 +4,42 @@ import Combine
 import simd
 import CoreVideo
 
+/// Real-time 6-DoF ARKit + LiDAR head tracker using true quaternion math (unclamped).
+/// When you turn your head away, the virtual window genuinely stays pinned in real space
+/// and rotates cleanly off the screen.
 final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
     let session = ARSession()
 
-    /// Current camera frame pixel buffer for ultra-low-latency passthrough rendering.
+    /// Current camera frame pixel buffer for passthrough rendering.
     @Published var currentPixelBuffer: CVPixelBuffer?
-    /// Smoothed 6-DoF parallax offset in points for the floating window.
-    @Published var headParallaxOffset: CGSize = .zero
-    /// Subtle tilt rotation (in degrees) for natural visionOS depth feel.
-    @Published var headRollDegrees: Double = 0.0
-    /// Whether LiDAR scene depth is actively supported and streaming.
+    /// Relative head orientation quaternion (current relative to recentered reference).
+    @Published var relativeRotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    /// Relative 3D head translation in meters (current relative to recentered reference).
+    @Published var relativeTranslation: SIMD3<Float> = .zero
+    /// Screen-space 3D projected center offset (unclamped so the window can leave the screen!).
+    @Published var projectedOffset: CGSize = .zero
+    /// Apparent roll angle in degrees matching the real-world horizon.
+    @Published var rollDegrees: Double = 0.0
+    /// Whether the window is currently in front of the viewer (dz < 0).
+    @Published var isWindowInFront: Bool = true
+    /// Whether LiDAR scene depth is actively streaming.
     @Published var isLiDARActive: Bool = false
-    /// Nearest LiDAR depth sample near screen center (in meters), useful for occlusion checks.
+    /// Nearest LiDAR depth sample near screen center (in meters).
     @Published var centerDepthMeters: Float?
     /// ARKit tracking state summary string.
     @Published var trackingStatusText: String = "Initializing AR..."
-    /// Whether the user appears to be moving rapidly or looking sharply away.
+    /// True when the viewer turns away far enough that the window leaves their view.
     @Published var isUserLookingAway: Bool = false
 
     weak var handTracker: HandTracker?
 
     private var anchorTransform: simd_float4x4?
-    private var smoothedParallax: CGSize = .zero
-    private var smoothedRoll: Double = 0.0
-    private let parallaxSmoothing: CGFloat = 0.18
+    private var anchorQuat: simd_quatf?
+    private var anchorPos: SIMD3<Float> = .zero
     private var isHandTrackingEnabled: Bool = true
+
+    /// Virtual focal length in points (updated from StereoVisorView viewport size).
+    var focalLengthPoints: CGFloat = 320.0
 
     override init() {
         super.init()
@@ -49,7 +60,7 @@ final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
         config.planeDetection = [.horizontal, .vertical]
         config.isAutoFocusEnabled = true
 
-        // Pick the sharpest 60 fps video format on iPhone 16 Pro
+        // Choose the sharpest 60 fps Wide camera format on iPhone 16 Pro
         let formats = ARWorldTrackingConfiguration.supportedVideoFormats
         if let bestFormat = formats
             .filter({ $0.framesPerSecond >= 60 })
@@ -57,7 +68,7 @@ final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
             config.videoFormat = bestFormat
         }
 
-        // Enable LiDAR depth (same tech used by the Measure app)
+        // Enable LiDAR depth (same tech as Apple's Measure app)
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
             config.frameSemantics.insert(.smoothedSceneDepth)
             isLiDARActive = true
@@ -77,12 +88,18 @@ final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Locks the floating window directly in front of the viewer's current head pose.
     func recenter() {
-        anchorTransform = session.currentFrame?.camera.transform
-        smoothedParallax = .zero
-        smoothedRoll = 0.0
+        guard let frame = session.currentFrame else { return }
+        let t = frame.camera.transform
+        anchorTransform = t
+        anchorQuat = simd_quatf(t)
+        anchorPos = SIMD3<Float>(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+
         DispatchQueue.main.async {
-            self.headParallaxOffset = .zero
-            self.headRollDegrees = 0.0
+            self.relativeRotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            self.relativeTranslation = .zero
+            self.projectedOffset = .zero
+            self.rollDegrees = 0.0
+            self.isWindowInFront = true
             self.isUserLookingAway = false
         }
     }
@@ -91,26 +108,38 @@ final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let camTransform = frame.camera.transform
+        let currentQuat = simd_quatf(camTransform)
+        let currentPos = SIMD3<Float>(camTransform.columns.3.x, camTransform.columns.3.y, camTransform.columns.3.z)
 
         if anchorTransform == nil {
             anchorTransform = camTransform
+            anchorQuat = currentQuat
+            anchorPos = currentPos
         }
 
-        // Forward camera frame to Vision hand tracker off the main thread
         if isHandTrackingEnabled {
             handTracker?.process(frame: frame)
         }
 
-        // Compute relative head pose from anchor for smooth 6-DoF parallax
-        let parallax = computeParallax(current: camTransform, anchor: anchorTransform ?? camTransform)
-        let depthSample = sampleCenterLiDARDepth(frame: frame)
-        let lookingAway = abs(parallax.yaw) > 0.62 || abs(parallax.pitch) > 0.45
+        // Compute true relative rotation qRel = qCurrent^-1 * qAnchor (same principle as vrmonitor)
+        let refQuat = anchorQuat ?? currentQuat
+        let qRel = currentQuat.inverse * refQuat
+        let relPos = currentPos - anchorPos
 
-        smoothedParallax = CGSize(
-            width: smoothedParallax.width + (parallax.offset.width - smoothedParallax.width) * parallaxSmoothing,
-            height: smoothedParallax.height + (parallax.offset.height - smoothedParallax.height) * parallaxSmoothing
-        )
-        smoothedRoll = smoothedRoll + (parallax.rollDeg - smoothedRoll) * 0.15
+        // Transform the anchor's forward ray (0, 0, -1) into the current camera's coordinate frame
+        let dir = qRel.act(SIMD3<Float>(0, 0, -1))
+        let up = qRel.act(SIMD3<Float>(0, 1, 0))
+
+        let inFront = dir.z < -0.08
+        // Pinhole projection with NO clamping so the window genuinely moves off screen when you look away
+        let safeZ = max(0.08, -dir.z)
+        let f = Float(focalLengthPoints)
+        let projX = CGFloat(f * dir.x / safeZ - relPos.x * f * 0.45)
+        let projY = CGFloat(-f * dir.y / safeZ + relPos.y * f * 0.45)
+        let rollDeg = Double(atan2(up.x, up.y) * 180.0 / .pi)
+
+        let depthSample = sampleCenterLiDARDepth(frame: frame)
+        let lookingAway = !inFront || abs(dir.x) > 0.72 || abs(dir.y) > 0.55
 
         let status: String
         switch frame.camera.trackingState {
@@ -128,37 +157,19 @@ final class ARSessionManager: NSObject, ObservableObject, ARSessionDelegate {
             status = "Tracking unavailable"
         }
 
+        // Publish directly on main thread with NO artificial lag/clamping
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.currentPixelBuffer = frame.capturedImage
-            self.headParallaxOffset = self.smoothedParallax
-            self.headRollDegrees = self.smoothedRoll
+            self.relativeRotation = qRel
+            self.relativeTranslation = relPos
+            self.projectedOffset = CGSize(width: projX, height: projY)
+            self.rollDegrees = rollDeg
+            self.isWindowInFront = inFront
             self.centerDepthMeters = depthSample
             self.trackingStatusText = status
             self.isUserLookingAway = lookingAway
         }
-    }
-
-    private func computeParallax(current: simd_float4x4, anchor: simd_float4x4) -> (offset: CGSize, yaw: Float, pitch: Float, rollDeg: Double) {
-        let rel = simd_mul(simd_inverse(anchor), current)
-        // Extract approximate yaw/pitch/roll from relative rotation matrix
-        let yaw = atan2(rel.columns.0.z, rel.columns.2.z)
-        let pitch = asin(max(-1.0, min(1.0, -rel.columns.1.z)))
-        let roll = atan2(rel.columns.1.x, rel.columns.1.y)
-
-        // Extract translational sway (meters) for subtle positional parallax
-        let tx = rel.columns.3.x
-        let ty = rel.columns.3.y
-
-        // Map radians & meters into gentle screen-space points so the window stays pinned in space
-        let px = CGFloat(-yaw * 260.0 - tx * 120.0)
-        let py = CGFloat(pitch * 220.0 + ty * 120.0)
-
-        let clampedX = max(-260, min(260, px))
-        let clampedY = max(-180, min(180, py))
-        let rollDeg = Double(roll * 180.0 / .pi) * 0.25
-
-        return (CGSize(width: clampedX, height: clampedY), yaw, pitch, rollDeg)
     }
 
     private func sampleCenterLiDARDepth(frame: ARFrame) -> Float? {

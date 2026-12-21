@@ -19,6 +19,7 @@ struct StereoVisorView: View {
                 if settings.enableStereoMode {
                     let eyeWidth = usableWidth / 2.0
                     let stereoShift = CGFloat(settings.ipdOffsetPoints)
+                    let focal = min(eyeWidth, usableHeight) * 0.92
 
                     HStack(spacing: 0) {
                         eyeViewport(
@@ -37,6 +38,8 @@ struct StereoVisorView: View {
                         .frame(width: eyeWidth, height: usableHeight)
                         .clipped()
                     }
+                    .onAppear { arManager.focalLengthPoints = focal }
+                    .onChange(of: geo.size) { _, _ in arManager.focalLengthPoints = focal }
                     .padding(.leading, safe.leading + extraPad)
                     .padding(.trailing, safe.trailing + extraPad)
                     .padding(.top, safe.top + extraPad * 0.5)
@@ -75,13 +78,15 @@ struct StereoVisorView: View {
             )
             .allowsHitTesting(false)
 
-            // Floating visionOS spatial window pinned via 6-DoF head tracking parallax
-            SpatialWindowView(isPrimaryEye: isPrimaryEye, viewportSize: size)
-                .offset(
-                    x: settings.windowOffset.width + arManager.headParallaxOffset.width + stereoParallaxX,
-                    y: settings.windowOffset.height + arManager.headParallaxOffset.height
-                )
-                .rotationEffect(.degrees(arManager.headRollDegrees))
+            // Floating visionOS spatial window pinned in real 3D space (unclamped — moves off-screen when you look away!)
+            if arManager.isWindowInFront {
+                SpatialWindowView(isPrimaryEye: isPrimaryEye, viewportSize: size)
+                    .offset(
+                        x: settings.windowOffset.width + arManager.projectedOffset.width + stereoParallaxX,
+                        y: settings.windowOffset.height + arManager.projectedOffset.height
+                    )
+                    .rotationEffect(.degrees(arManager.rollDegrees))
+            }
 
             // Optional Vision hand-tracking pinch cursor reticle
             if settings.enableHandTracking, let normalized = handTracker.cursorPosition {

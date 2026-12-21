@@ -3,13 +3,15 @@ import UIKit
 import CoreImage
 import CoreVideo
 
-/// Lightweight, hardware-accelerated camera passthrough view that renders ARKit's CVPixelBuffer.
+/// Hardware-accelerated camera passthrough view with un-zoomed FOV rendering.
 struct CameraPassthroughView: UIViewRepresentable {
     let pixelBuffer: CVPixelBuffer?
 
     func makeUIView(context: Context) -> PixelBufferImageView {
         let view = PixelBufferImageView()
-        view.contentMode = .scaleAspectFill
+        // Use scaleAspectFit so each half-screen stereo eye shows the full un-zoomed camera FOV
+        // instead of cropping way into the middle.
+        view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.backgroundColor = .black
         return view
@@ -22,11 +24,9 @@ struct CameraPassthroughView: UIViewRepresentable {
 
 final class PixelBufferImageView: UIImageView {
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private var lastBufferPtr: UnsafeMutableRawPointer?
 
     func render(pixelBuffer: CVPixelBuffer?) {
         guard let pixelBuffer else { return }
-        // Convert on GPU via CIContext; fast enough for 60 fps passthrough on iPhone 16 Pro A18 Pro.
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
