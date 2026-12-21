@@ -79,6 +79,7 @@ struct RealitySpatialView: UIViewRepresentable {
         private var initialYaw: Float = 0.0
         private var grabStartAnchorPos: SIMD3<Float>?
         private var grabStartHandOffset: SIMD3<Float>?
+        private var grabStartDepth: Float?
 
         init(parent: RealitySpatialView) {
             self.parent = parent
@@ -332,22 +333,31 @@ struct RealitySpatialView: UIViewRepresentable {
             let pinching = parent.handTracker.hands.filter { $0.isPinching }
 
             if pinching.count == 1, let h = pinching.first {
-                // 1-hand pinch: true relative drag so the window stays glued under your fingers (never jumps right)
+                // 1-hand pinch: true 3D relative drag (X/Y + LiDAR depth pull closer / push farther!)
                 initialPinchSpan = nil
                 let cam = frame.camera.transform
                 let right = SIMD3<Float>(cam.columns.0.x, cam.columns.0.y, cam.columns.0.z)
                 let up = SIMD3<Float>(cam.columns.1.x, cam.columns.1.y, cam.columns.1.z)
+                let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
 
                 let nx = Float(h.position.x - 0.5) * 1.1
                 let ny = Float(0.5 - h.position.y) * 0.8
                 let handOffset = right * nx + up * ny
+                let currentDepth = h.depthMeters
 
                 if let startAnchor = grabStartAnchorPos, let startHand = grabStartHandOffset {
-                    let targetWorld = startAnchor + (handOffset - startHand)
+                    var delta = handOffset - startHand
+                    if let dNow = currentDepth, let dStart = grabStartDepth {
+                        // Pull hand toward you -> window comes closer. Push away -> window moves farther.
+                        let depthDelta = max(-1.2, min(1.8, (dNow - dStart) * 1.5))
+                        delta += forward * depthDelta
+                    }
+                    let targetWorld = startAnchor + delta
                     anchor.position = anchor.position + (targetWorld - anchor.position) * 0.30
                 } else {
                     grabStartAnchorPos = anchor.position
                     grabStartHandOffset = handOffset
+                    grabStartDepth = currentDepth
                 }
             } else if pinching.count >= 2 {
                 // 2-hand pinch: resize + rotate like a real sheet of paper using LiDAR depth!
@@ -377,10 +387,12 @@ struct RealitySpatialView: UIViewRepresentable {
                 }
                 grabStartAnchorPos = nil
                 grabStartHandOffset = nil
+                grabStartDepth = nil
             } else {
                 initialPinchSpan = nil
                 grabStartAnchorPos = nil
                 grabStartHandOffset = nil
+                grabStartDepth = nil
             }
         }
 
