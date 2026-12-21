@@ -144,7 +144,8 @@ struct RealitySpatialView: UIViewRepresentable {
             let camPos = SIMD3<Float>(cam.columns.3.x, cam.columns.3.y, cam.columns.3.z)
             let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
             let flatForward = normalize(SIMD3<Float>(forward.x, 0, forward.z))
-            let targetPos = camPos + flatForward * 1.6
+            // Spawn right at arm's reach (0.78 m) so you can immediately touch & pinch the window
+            let targetPos = camPos + flatForward * 0.78
 
             // Face the camera horizontally
             let yaw = atan2(camPos.x - targetPos.x, camPos.z - targetPos.z)
@@ -173,9 +174,9 @@ struct RealitySpatialView: UIViewRepresentable {
         }
 
         private func buildVisionOSWindowEntity() -> ModelEntity {
-            let width: Float = 1.28
-            let height: Float = 0.78
-            let mesh = MeshResource.generatePlane(width: width, height: height, cornerRadius: 0.075)
+            let width: Float = 0.72
+            let height: Float = 0.44
+            let mesh = MeshResource.generatePlane(width: width, height: height, cornerRadius: 0.045)
 
             var material = UnlitMaterial()
             if let cgImage = Self.makeVisionOSTestWindowImage(size: CGSize(width: 1280, height: 780)),
@@ -186,19 +187,21 @@ struct RealitySpatialView: UIViewRepresentable {
             }
 
             let mainPanel = ModelEntity(mesh: mesh, materials: [material])
+            // Collision box so RealityKit hitTest strictly checks whether a pinching hand is ON the window
+            mainPanel.collision = CollisionComponent(shapes: [.generateBox(width: width, height: height, depth: 0.06)])
 
             // Subtle glowing bottom grab bar (visionOS pill)
-            let barMesh = MeshResource.generateBox(size: [0.34, 0.018, 0.008], cornerRadius: 0.009)
+            let barMesh = MeshResource.generateBox(size: [0.22, 0.014, 0.008], cornerRadius: 0.007)
             let barMat = UnlitMaterial(color: UIColor.white.withAlphaComponent(0.85))
             let grabBar = ModelEntity(mesh: barMesh, materials: [barMat])
-            grabBar.position = SIMD3<Float>(0, -height * 0.5 - 0.05, 0.005)
+            grabBar.position = SIMD3<Float>(0, -height * 0.5 - 0.036, 0.005)
             mainPanel.addChild(grabBar)
 
             // Subtle left vertical glass pill toolbar
-            let pillMesh = MeshResource.generateBox(size: [0.075, 0.28, 0.012], cornerRadius: 0.037)
+            let pillMesh = MeshResource.generateBox(size: [0.052, 0.19, 0.01], cornerRadius: 0.026)
             let pillMat = UnlitMaterial(color: UIColor.white.withAlphaComponent(0.28))
             let leftPill = ModelEntity(mesh: pillMesh, materials: [pillMat])
-            leftPill.position = SIMD3<Float>(-width * 0.5 - 0.08, 0, 0.005)
+            leftPill.position = SIMD3<Float>(-width * 0.5 - 0.055, 0, 0.005)
             mainPanel.addChild(leftPill)
 
             return mainPanel

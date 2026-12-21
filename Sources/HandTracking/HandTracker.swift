@@ -52,12 +52,11 @@ final class HandTracker: ObservableObject {
             do {
                 try handler.perform([self.handPoseRequest])
                 guard let observations = self.handPoseRequest.results, !observations.isEmpty else {
-                    if nowMs - self.lastUpdateMs > 220 {
-                        self.pinchingIds.removeAll()
-                        self.smoothedPoints.removeAll()
-                        DispatchQueue.main.async {
-                            self.hands = []
-                        }
+                    // NO hand prediction: clear immediately when the hand is not directly visible.
+                    self.pinchingIds.removeAll()
+                    self.smoothedPoints.removeAll()
+                    DispatchQueue.main.async {
+                        self.hands = []
                     }
                     return
                 }
