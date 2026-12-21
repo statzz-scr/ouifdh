@@ -73,11 +73,12 @@ struct RealitySpatialView: UIViewRepresentable {
         private var windowEntity: ModelEntity?
         private var hasAutoPlaced = false
 
-        // 2-hand "sheet of paper" gesture state
+        // 1-hand & 2-hand "sheet of paper" gesture state
         private var initialPinchSpan: Float?
         private var initialScale: Float = 1.0
         private var initialYaw: Float = 0.0
-        private var lastHandPos: SIMD3<Float>?
+        private var grabStartAnchorPos: SIMD3<Float>?
+        private var grabStartHandOffset: SIMD3<Float>?
 
         init(parent: RealitySpatialView) {
             self.parent = parent
@@ -198,10 +199,10 @@ struct RealitySpatialView: UIViewRepresentable {
             mainPanel.addChild(grabBar)
 
             // Subtle left vertical glass pill toolbar
-            let pillMesh = MeshResource.generateBox(size: [0.052, 0.19, 0.01], cornerRadius: 0.026)
-            let pillMat = UnlitMaterial(color: UIColor.white.withAlphaComponent(0.28))
+            let pillMesh = MeshResource.generateBox(size: [0.036, 0.16, 0.006], cornerRadius: 0.018)
+            let pillMat = UnlitMaterial(color: UIColor.white.withAlphaComponent(0.32))
             let leftPill = ModelEntity(mesh: pillMesh, materials: [pillMat])
-            leftPill.position = SIMD3<Float>(-width * 0.5 - 0.055, 0, 0.005)
+            leftPill.position = SIMD3<Float>(-width * 0.5 - 0.042, 0, 0.004)
             mainPanel.addChild(leftPill)
 
             return mainPanel
@@ -245,9 +246,9 @@ struct RealitySpatialView: UIViewRepresentable {
                 ]
                 title.draw(at: CGPoint(x: 96, y: 175), withAttributes: titleAttrs)
 
-                let body = "Walk to another room and come back — this window stays right here.\nPinch with 1 hand to move, or 2 hands to resize & tilt like paper."
+                let body = "Walk away and come back — it stays right here.\n1-hand pinch moves it · 2-hand pinch resizes & tilts."
                 let bodyAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 32, weight: .regular),
+                    .font: UIFont.systemFont(ofSize: 30, weight: .regular),
                     .foregroundColor: UIColor.white.withAlphaComponent(0.85)
                 ]
                 body.draw(at: CGPoint(x: 96, y: 425), withAttributes: bodyAttrs)
@@ -331,25 +332,22 @@ struct RealitySpatialView: UIViewRepresentable {
             let pinching = parent.handTracker.hands.filter { $0.isPinching }
 
             if pinching.count == 1, let h = pinching.first {
-                // 1-hand pinch: move window smoothly along camera ray
+                // 1-hand pinch: true relative drag so the window stays glued under your fingers (never jumps right)
                 initialPinchSpan = nil
-                let depth = h.depthMeters ?? 1.5
                 let cam = frame.camera.transform
-                let camPos = SIMD3<Float>(cam.columns.3.x, cam.columns.3.y, cam.columns.3.z)
                 let right = SIMD3<Float>(cam.columns.0.x, cam.columns.0.y, cam.columns.0.z)
                 let up = SIMD3<Float>(cam.columns.1.x, cam.columns.1.y, cam.columns.1.z)
-                let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
 
-                let nx = Float(h.position.x - 0.5) * 1.6
-                let ny = Float(0.5 - h.position.y) * 1.1
-                let targetWorld = camPos + forward * max(0.9, min(2.8, depth + 0.8)) + right * nx + up * ny
+                let nx = Float(h.position.x - 0.5) * 1.1
+                let ny = Float(0.5 - h.position.y) * 0.8
+                let handOffset = right * nx + up * ny
 
-                if let prev = lastHandPos {
-                    let smoothed = prev + (targetWorld - prev) * 0.25
-                    anchor.position = smoothed
-                    lastHandPos = smoothed
+                if let startAnchor = grabStartAnchorPos, let startHand = grabStartHandOffset {
+                    let targetWorld = startAnchor + (handOffset - startHand)
+                    anchor.position = anchor.position + (targetWorld - anchor.position) * 0.30
                 } else {
-                    lastHandPos = anchor.position
+                    grabStartAnchorPos = anchor.position
+                    grabStartHandOffset = handOffset
                 }
             } else if pinching.count >= 2 {
                 // 2-hand pinch: resize + rotate like a real sheet of paper using LiDAR depth!
@@ -367,8 +365,7 @@ struct RealitySpatialView: UIViewRepresentable {
                 } else {
                     initialPinchSpan = span
                     initialScale = parent.windowScale
-                    let e = anchor.orientation.angle
-                    initialYaw = e
+                    initialYaw = anchor.orientation.angle
                 }
 
                 // "Sheet of paper" tilt/rotation from LiDAR depth difference between left & right hands
@@ -376,13 +373,14 @@ struct RealitySpatialView: UIViewRepresentable {
                     let depthDelta = d1 - d0
                     let targetYaw = max(-1.1, min(1.1, depthDelta * 2.4))
                     let tiltQuat = simd_quatf(angle: targetYaw, axis: SIMD3<Float>(0, 1, 0))
-                    let current = anchor.orientation
-                    anchor.orientation = simd_slerp(current, tiltQuat, 0.12)
+                    anchor.orientation = simd_slerp(anchor.orientation, tiltQuat, 0.14)
                 }
-                lastHandPos = nil
+                grabStartAnchorPos = nil
+                grabStartHandOffset = nil
             } else {
                 initialPinchSpan = nil
-                lastHandPos = nil
+                grabStartAnchorPos = nil
+                grabStartHandOffset = nil
             }
         }
 
