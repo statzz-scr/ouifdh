@@ -1,18 +1,54 @@
 import SwiftUI
 
 struct ContentView: View {
-    @EnvironmentObject var settings: VisorSettings
-    @EnvironmentObject var arManager: ARSessionManager
+    @EnvironmentObject var handTracker: HandTracker
+
+    @State private var showRoomMesh = false
+    @State private var enableHandTracking = true
+    @State private var windowScale: Float = 1.0
+    @State private var statusText = "Initializing LiDAR…"
+    @State private var lidarDepthText = "LiDAR: scanning…"
+    @State private var placeTrigger = 0
+    @State private var resetRoomTrigger = 0
+    @State private var showSettings = false
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            StereoVisorView()
+            RealitySpatialView(
+                handTracker: handTracker,
+                showRoomMesh: $showRoomMesh,
+                enableHandTracking: $enableHandTracking,
+                windowScale: $windowScale,
+                statusText: $statusText,
+                lidarDepthText: $lidarDepthText,
+                placeTrigger: $placeTrigger,
+                resetRoomTrigger: $resetRoomTrigger
+            )
+            .ignoresSafeArea()
 
-            // Minimal HUD button tucked inside the visible area
+            // Crisp live hand pinch reticles (0, 1, or 2 hands)
+            GeometryReader { geo in
+                ForEach(handTracker.hands) { hand in
+                    Circle()
+                        .strokeBorder(hand.isPinching ? Color.cyan : Color.white.opacity(0.8), lineWidth: hand.isPinching ? 3 : 1.5)
+                        .background(
+                            Circle().fill(hand.isPinching ? Color.cyan.opacity(0.35) : Color.clear)
+                        )
+                        .frame(width: hand.isPinching ? 18 : 26, height: hand.isPinching ? 18 : 26)
+                        .position(
+                            x: hand.position.x * geo.size.width,
+                            y: hand.position.y * geo.size.height
+                        )
+                }
+            }
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+
+            // Minimal bottom-left HUD
             HStack(spacing: 8) {
                 Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        settings.showCalibration.toggle()
+                        showSettings.toggle()
                     }
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -23,18 +59,30 @@ struct ContentView: View {
                 }
 
                 Button {
-                    arManager.recenter()
+                    placeTrigger += 1
                 } label: {
-                    Image(systemName: "scope")
-                        .font(.system(size: 13, weight: .semibold))
+                    Label("Pin Here", systemImage: "pin.fill")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
                 }
 
-                Text(arManager.trackingStatusText)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.8))
+                Button {
+                    showRoomMesh.toggle()
+                } label: {
+                    Label(showRoomMesh ? "Mesh ON" : "Mesh OFF", systemImage: "cube.transparent")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(showRoomMesh ? .cyan : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+
+                Text("\(statusText) · \(lidarDepthText)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -42,71 +90,45 @@ struct ContentView: View {
             .padding(.leading, 18)
             .padding(.bottom, 14)
 
-            if settings.showCalibration {
-                calibrationPanel
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .onChange(of: settings.enableHandTracking) { _, enabled in
-            arManager.setHandTrackingEnabled(enabled)
-        }
-    }
+            if showSettings {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("LiDAR Room Settings")
+                            .font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        Button("Done") {
+                            withAnimation { showSettings = false }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                    }
 
-    private var calibrationPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Visor Calibration")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Button("Done") {
-                    withAnimation { settings.showCalibration = false }
+                    Toggle("Show LiDAR Room Mesh", isOn: $showRoomMesh)
+                        .font(.system(size: 12))
+                    Toggle("2-Hand Pinch & Tilt", isOn: $enableHandTracking)
+                        .font(.system(size: 12))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Window Size: \(Int(windowScale * 100))%")
+                            .font(.system(size: 11))
+                        Slider(value: $windowScale, in: 0.45...2.0, step: 0.05)
+                    }
+
+                    Button("Reset Room Map & Anchors") {
+                        resetRoomTrigger += 1
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.16), in: Capsule())
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(14)
+                .frame(width: 280)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.leading, 18)
+                .padding(.bottom, 62)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-
-            Toggle("Stereo Visor Mode (Side-by-Side)", isOn: $settings.enableStereoMode)
-                .font(.system(size: 12))
-            Toggle("Hand Pinch Tracking (Vision)", isOn: $settings.enableHandTracking)
-                .font(.system(size: 12))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Cutout / Plastic Margin: \(Int(settings.cutoutPadding)) pt")
-                    .font(.system(size: 11))
-                Slider(value: $settings.cutoutPadding, in: 0...60, step: 1)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Stereo IPD Offset: \(Int(settings.ipdOffsetPoints)) pt")
-                    .font(.system(size: 11))
-                Slider(value: $settings.ipdOffsetPoints, in: -20...30, step: 1)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Window Scale: \(Int(settings.windowScale * 100))%")
-                    .font(.system(size: 11))
-                Slider(value: $settings.windowScale, in: 0.55...1.12, step: 0.02)
-            }
-
-            if let depth = arManager.centerDepthMeters {
-                Text(String(format: "LiDAR Center Depth: %.2f m", depth))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            Button("Reset Window & Recenter") {
-                settings.resetWindowPlacement()
-                arManager.recenter()
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.15), in: Capsule())
         }
-        .foregroundStyle(.white)
-        .padding(14)
-        .frame(width: 280)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.leading, 18)
-        .padding(.bottom, 62)
     }
 }
