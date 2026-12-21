@@ -89,16 +89,16 @@ struct StereoVisorView: View {
             }
 
             // Optional Vision hand-tracking pinch cursor reticle
-            if settings.enableHandTracking, let normalized = handTracker.cursorPosition {
+            if settings.enableHandTracking, let hand = handTracker.hands.first {
                 Circle()
-                    .strokeBorder(handTracker.isPinching ? Color.cyan : Color.white.opacity(0.85), lineWidth: handTracker.isPinching ? 3 : 1.5)
+                    .strokeBorder(hand.isPinching ? Color.cyan : Color.white.opacity(0.85), lineWidth: hand.isPinching ? 3 : 1.5)
                     .background(
-                        Circle().fill(handTracker.isPinching ? Color.cyan.opacity(0.35) : Color.clear)
+                        Circle().fill(hand.isPinching ? Color.cyan.opacity(0.35) : Color.clear)
                     )
-                    .frame(width: handTracker.isPinching ? 16 : 22, height: handTracker.isPinching ? 16 : 22)
+                    .frame(width: hand.isPinching ? 16 : 22, height: hand.isPinching ? 16 : 22)
                     .position(
-                        x: normalized.x * size.width,
-                        y: normalized.y * size.height
+                        x: hand.position.x * size.width,
+                        y: hand.position.y * size.height
                     )
                     .allowsHitTesting(false)
             }
