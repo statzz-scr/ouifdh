@@ -80,6 +80,10 @@ struct RealitySpatialView: UIViewRepresentable {
         private var grabStartAnchorPos: SIMD3<Float>?
         private var grabStartHandOffset: SIMD3<Float>?
         private var grabStartDepth: Float?
+        private var smoothedDepthDelta: Float = 0.0
+        private var panelVelocity: SIMD3<Float> = .zero
+        private var targetAnchorPos: SIMD3<Float>?
+        private var lastUpdateTime: TimeInterval = 0
 
         init(parent: RealitySpatialView) {
             self.parent = parent
@@ -332,32 +336,43 @@ struct RealitySpatialView: UIViewRepresentable {
         private func updateHandInteraction(anchor: AnchorEntity, frame: ARFrame) {
             let pinching = parent.handTracker.hands.filter { $0.isPinching }
 
+            let dt = Float(min(0.05, max(0.004, frame.timestamp - (lastUpdateTime == 0 ? frame.timestamp - 0.016 : lastUpdateTime))))
+            lastUpdateTime = frame.timestamp
+
             if pinching.count == 1, let h = pinching.first {
-                // 1-hand pinch: true 3D relative drag (X/Y + LiDAR depth pull closer / push farther!)
+                // 1-hand pinch: true 3D relative drag (X/Y + resilient LiDAR depth pull/push)
                 initialPinchSpan = nil
                 let cam = frame.camera.transform
                 let right = SIMD3<Float>(cam.columns.0.x, cam.columns.0.y, cam.columns.0.z)
                 let up = SIMD3<Float>(cam.columns.1.x, cam.columns.1.y, cam.columns.1.z)
                 let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
 
-                let nx = Float(h.position.x - 0.5) * 1.1
-                let ny = Float(0.5 - h.position.y) * 0.8
+                let nx = Float(h.position.x - 0.5) * 1.15
+                let ny = Float(0.5 - h.position.y) * 0.85
                 let handOffset = right * nx + up * ny
                 let currentDepth = h.depthMeters
 
                 if let startAnchor = grabStartAnchorPos, let startHand = grabStartHandOffset {
                     var delta = handOffset - startHand
-                    if let dNow = currentDepth, let dStart = grabStartDepth {
-                        // Pull hand toward you -> window comes closer. Push away -> window moves farther.
-                        let depthDelta = max(-1.2, min(1.8, (dNow - dStart) * 1.5))
-                        delta += forward * depthDelta
+
+                    // Lazily lock grabStartDepth on the FIRST valid LiDAR sample so depth dragging never stays dead
+                    if let dNow = currentDepth {
+                        if grabStartDepth == nil {
+                            grabStartDepth = dNow
+                        }
+                        if let dStart = grabStartDepth {
+                            let rawDepthDelta = max(-1.5, min(2.0, (dNow - dStart) * 1.7))
+                            smoothedDepthDelta += (rawDepthDelta - smoothedDepthDelta) * 0.22
+                        }
                     }
-                    let targetWorld = startAnchor + delta
-                    anchor.position = anchor.position + (targetWorld - anchor.position) * 0.30
+                    delta += forward * smoothedDepthDelta
+                    targetAnchorPos = startAnchor + delta
                 } else {
                     grabStartAnchorPos = anchor.position
                     grabStartHandOffset = handOffset
                     grabStartDepth = currentDepth
+                    smoothedDepthDelta = 0.0
+                    targetAnchorPos = anchor.position
                 }
             } else if pinching.count >= 2 {
                 // 2-hand pinch: resize + rotate like a real sheet of paper using LiDAR depth!
@@ -381,18 +396,36 @@ struct RealitySpatialView: UIViewRepresentable {
                 // "Sheet of paper" tilt/rotation from LiDAR depth difference between left & right hands
                 if let d0 = h0.depthMeters, let d1 = h1.depthMeters {
                     let depthDelta = d1 - d0
-                    let targetYaw = max(-1.1, min(1.1, depthDelta * 2.4))
+                    let targetYaw = max(-1.25, min(1.25, depthDelta * 2.6))
                     let tiltQuat = simd_quatf(angle: targetYaw, axis: SIMD3<Float>(0, 1, 0))
-                    anchor.orientation = simd_slerp(anchor.orientation, tiltQuat, 0.14)
+                    anchor.orientation = simd_slerp(anchor.orientation, tiltQuat, 0.16)
                 }
                 grabStartAnchorPos = nil
                 grabStartHandOffset = nil
                 grabStartDepth = nil
+                smoothedDepthDelta = 0.0
             } else {
                 initialPinchSpan = nil
                 grabStartAnchorPos = nil
                 grabStartHandOffset = nil
                 grabStartDepth = nil
+                smoothedDepthDelta = 0.0
+            }
+
+            // Smooth damped spring physics (gives the floating window real paper-like weight & inertia)
+            if let target = targetAnchorPos {
+                let stiffness: Float = 28.0
+                let damping: Float = 0.80
+                let accel = (target - anchor.position) * stiffness
+                panelVelocity = (panelVelocity + accel * dt) * damping
+                anchor.position += panelVelocity * dt
+                if simd_length(target - anchor.position) < 0.002 && simd_length(panelVelocity) < 0.002 {
+                    anchor.position = target
+                    panelVelocity = .zero
+                    if grabStartAnchorPos == nil {
+                        targetAnchorPos = nil
+                    }
+                }
             }
         }
 
