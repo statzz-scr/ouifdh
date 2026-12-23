@@ -20,6 +20,8 @@ struct RealitySpatialView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ARView {
         let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        arView.isUserInteractionEnabled = true
+        arView.isMultipleTouchEnabled = true
         arView.environment.background = .cameraFeed()
         arView.environment.sceneUnderstanding.options = [.occlusion, .receivesLighting]
 

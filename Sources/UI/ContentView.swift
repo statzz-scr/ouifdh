@@ -5,6 +5,7 @@ struct ContentView: View {
 
     @State private var showRoomMesh = false
     @State private var enableHandTracking = true
+    @State private var enableVRMode = false
     @State private var windowScale: Float = 1.0
     @State private var statusText = "Initializing LiDAR…"
     @State private var lidarDepthText = "LiDAR: scanning…"
@@ -70,6 +71,17 @@ struct ContentView: View {
                 }
 
                 Button {
+                    enableVRMode.toggle()
+                } label: {
+                    Label(enableVRMode ? "VR ON" : "VR OFF", systemImage: "eyeglasses")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(enableVRMode ? .cyan : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+
+                Button {
                     showRoomMesh.toggle()
                 } label: {
                     Label(showRoomMesh ? "Mesh ON" : "Mesh OFF", systemImage: "cube.transparent")
@@ -102,6 +114,8 @@ struct ContentView: View {
                         .font(.system(size: 13, weight: .semibold))
                     }
 
+                    Toggle("VR Headset Mode", isOn: $enableVRMode)
+                        .font(.system(size: 12))
                     Toggle("Show LiDAR Room Mesh", isOn: $showRoomMesh)
                         .font(.system(size: 12))
                     Toggle("2-Hand Pinch & Tilt", isOn: $enableHandTracking)

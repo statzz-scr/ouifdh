@@ -132,7 +132,7 @@ final class HandTracker: ObservableObject {
         }
     }
 
-    private func sampleDepth(at normalizedPoint: CGPoint, in depthMap: CVPixelBuffer?) -> Float? {
+    private func sampleNearestDepth(around normalizedPoint: CGPoint, in depthMap: CVPixelBuffer?) -> Float? {
         guard let depthMap else { return nil }
         CVPixelBufferLockBaseAddress(depthMap, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
@@ -143,10 +143,24 @@ final class HandTracker: ObservableObject {
             return nil
         }
 
-        let x = max(0, min(width - 1, Int(normalizedPoint.x * CGFloat(width))))
-        let y = max(0, min(height - 1, Int(normalizedPoint.y * CGFloat(height))))
+        let cx = max(0, min(width - 1, Int(normalizedPoint.x * CGFloat(width))))
+        let cy = max(0, min(height - 1, Int(normalizedPoint.y * CGFloat(height))))
         let buffer = baseAddress.assumingMemoryBound(to: Float32.self)
-        let depth = buffer[y * width + x]
-        return (depth.isFinite && depth > 0.08 && depth < 4.5) ? depth : nil
+
+        // Take nearest valid depth in a 5x5 window so background wall pixels don't pollute hand depth
+        var nearest: Float = .greatestFiniteMagnitude
+        for dy in -2...2 {
+            let y = cy + dy
+            if y < 0 || y >= height { continue }
+            for dx in -2...2 {
+                let x = cx + dx
+                if x < 0 || x >= width { continue }
+                let d = buffer[y * width + x]
+                if d.isFinite && d > 0.10 && d < 2.2 && d < nearest {
+                    nearest = d
+                }
+            }
+        }
+        return nearest < .greatestFiniteMagnitude ? nearest : nil
     }
 }
