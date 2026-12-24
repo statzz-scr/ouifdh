@@ -20,8 +20,9 @@ struct RealitySpatialView: UIViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeUIView(context: Context) -> ARView {
-        let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+    func makeUIView(context: Context) -> ReplicatorARContainer {
+        let container = ReplicatorARContainer()
+        let arView = container.arView
         arView.isUserInteractionEnabled = true
         arView.isMultipleTouchEnabled = true
         arView.environment.background = .cameraFeed()
@@ -31,7 +32,6 @@ struct RealitySpatialView: UIViewRepresentable {
         coordinator.arView = arView
         arView.session.delegate = coordinator
 
-        // Direct touchscreen testing gestures on the 3D window
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePinch(_:)))
@@ -45,13 +45,16 @@ struct RealitySpatialView: UIViewRepresentable {
         arView.addGestureRecognizer(rotate)
         arView.addGestureRecognizer(tap)
 
+        container.setStereoEnabled(enableVRMode)
         coordinator.startNewRoomSession(in: arView)
-        return arView
+        return container
     }
 
-    func updateUIView(_ arView: ARView, context: Context) {
+    func updateUIView(_ container: ReplicatorARContainer, context: Context) {
+        let arView = container.arView
         let coordinator = context.coordinator
         coordinator.parent = self
+        container.setStereoEnabled(enableVRMode)
 
         if showRoomMesh {
             if !arView.debugOptions.contains(.showSceneUnderstanding) {
@@ -518,6 +521,47 @@ struct RealitySpatialView: UIViewRepresentable {
             let buffer = baseAddress.assumingMemoryBound(to: Float32.self)
             let d = buffer[(height / 2) * width + (width / 2)]
             return (d.isFinite && d > 0.05 && d < 12.0) ? d : nil
+        }
+    }
+}
+
+/// GPU-side CAReplicatorLayer wrapper that duplicates the live ARView into two side-by-side
+/// eyes at full 60 fps with zero CPU snapshot copy.
+final class ReplicatorARContainer: UIView {
+    override class var layerClass: AnyClass { CAReplicatorLayer.self }
+
+    let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+    private var isStereo = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        clipsToBounds = true
+        addSubview(arView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setStereoEnabled(_ enabled: Bool) {
+        guard isStereo != enabled else { return }
+        isStereo = enabled
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let repLayer = layer as? CAReplicatorLayer else { return }
+        if isStereo {
+            let halfWidth = bounds.width / 2.0
+            arView.frame = CGRect(x: 0, y: 0, width: halfWidth, height: bounds.height)
+            repLayer.instanceCount = 2
+            repLayer.instanceTransform = CATransform3DMakeTranslation(halfWidth, 0, 0)
+        } else {
+            arView.frame = bounds
+            repLayer.instanceCount = 1
+            repLayer.instanceTransform = CATransform3DIdentity
         }
     }
 }
