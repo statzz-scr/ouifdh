@@ -13,6 +13,8 @@ struct RealitySpatialView: UIViewRepresentable {
     @Binding var lidarDepthText: String
     @Binding var placeTrigger: Int
     @Binding var resetRoomTrigger: Int
+    @Binding var enableVRMode: Bool
+    @Binding var mirroredEyeImage: UIImage?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -371,6 +373,29 @@ struct RealitySpatialView: UIViewRepresentable {
                 self.parent.statusText = status
                 self.parent.lidarDepthText = depthText
             }
+
+            if parent.enableVRMode {
+                captureMirrorFrameIfNeeded()
+            }
+        }
+
+        private var isCapturingMirror = false
+        private var lastMirrorTime: TimeInterval = 0
+
+        private func captureMirrorFrameIfNeeded() {
+            let now = CACurrentMediaTime()
+            guard !isCapturingMirror, now - lastMirrorTime >= 0.045, let arView else { return }
+            isCapturingMirror = true
+            lastMirrorTime = now
+            arView.snapshot(saveToHDR: false) { [weak self] image in
+                guard let self else { return }
+                self.isCapturingMirror = false
+                if let image {
+                    DispatchQueue.main.async {
+                        self.parent.mirroredEyeImage = image
+                    }
+                }
+            }
         }
 
         private func updateHandInteraction(anchor: AnchorEntity, frame: ARFrame) {
@@ -396,17 +421,17 @@ struct RealitySpatialView: UIViewRepresentable {
                     let dy = Float(grabStartHandXY.y - h.position.y) * 0.8
                     var delta = grabBasisRight * dx + grabBasisUp * dy
 
-                    // Spike-filtered LiDAR depth (rejects sudden jumps when background wall peeks behind hand)
+                    // Spike-filtered LiDAR depth (rejects sudden background wall jumps while allowing brisk hand pulls)
                     if let dNow = h.depthMeters {
                         if grabStartDepth == nil {
                             grabStartDepth = dNow
                             lastValidDepth = dNow
-                        } else if let prev = lastValidDepth, abs(dNow - prev) < 0.16 {
+                        } else if let prev = lastValidDepth, abs(dNow - prev) < 0.30 {
                             lastValidDepth = dNow
                             if let dStart = grabStartDepth {
-                                // Clamped to ±0.45 m so it never flies away uncontrollably!
-                                let rawDelta = max(-0.45, min(0.45, dNow - dStart))
-                                smoothedDepthDelta += (rawDelta - smoothedDepthDelta) * 0.18
+                                // Scale 2.2x so pulling your hand 15cm closer clearly pulls the window 33cm closer
+                                let rawDelta = max(-0.90, min(1.10, (dNow - dStart) * 2.2))
+                                smoothedDepthDelta += (rawDelta - smoothedDepthDelta) * 0.25
                             }
                         }
                     }
