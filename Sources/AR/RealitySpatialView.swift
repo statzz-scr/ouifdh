@@ -125,8 +125,8 @@ struct RealitySpatialView: UIViewRepresentable {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let arView else { return }
             let location = gesture.location(in: arView)
-            let hits = arView.hitTest(location)
-            if hits.contains(where: { $0.entity == windowEntity }) {
+            if let hitEntity = arView.entity(at: location),
+               (hitEntity == windowEntity || hitEntity.parent == windowEntity) {
                 isButtonActive.toggle()
                 if let entity = windowEntity {
                     var mat = UnlitMaterial()

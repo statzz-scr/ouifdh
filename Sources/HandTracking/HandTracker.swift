@@ -29,9 +29,9 @@ final class HandTracker: ObservableObject {
         return req
     }()
 
-    // Exact palm-normalized hysteresis thresholds from vrmonitor/public/gesture.js
-    private let pinchStartRatio: CGFloat = 0.25
-    private let pinchEndRatio: CGFloat = 0.42
+    // Tightened palm-normalized pinch thresholds so an open hand never triggers a false pinch
+    private let pinchStartRatio: CGFloat = 0.18
+    private let pinchEndRatio: CGFloat = 0.30
     private var pinchingIds: Set<Int> = []
     private var smoothedPoints: [Int: CGPoint] = [:]
     private var lastUpdateMs: Double = 0
