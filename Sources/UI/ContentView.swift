@@ -17,19 +17,34 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             if enableVRMode {
-                // GPU-side CAReplicatorLayer duplicates the live ARView at 60 fps with zero snapshot lag
-                RealitySpatialView(
-                    handTracker: handTracker,
-                    showRoomMesh: $showRoomMesh,
-                    enableHandTracking: $enableHandTracking,
-                    windowScale: $windowScale,
-                    statusText: $statusText,
-                    lidarDepthText: $lidarDepthText,
-                    placeTrigger: $placeTrigger,
-                    resetRoomTrigger: $resetRoomTrigger,
-                    enableVRMode: $enableVRMode,
-                    mirroredEyeImage: $mirroredEyeImage
-                )
+                HStack(spacing: 2) {
+                    RealitySpatialView(
+                        handTracker: handTracker,
+                        showRoomMesh: $showRoomMesh,
+                        enableHandTracking: $enableHandTracking,
+                        windowScale: $windowScale,
+                        statusText: $statusText,
+                        lidarDepthText: $lidarDepthText,
+                        placeTrigger: $placeTrigger,
+                        resetRoomTrigger: $resetRoomTrigger,
+                        enableVRMode: $enableVRMode,
+                        mirroredEyeImage: $mirroredEyeImage
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                    Group {
+                        if let img = mirroredEyeImage {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.black
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                }
                 .ignoresSafeArea()
             } else {
                 RealitySpatialView(
