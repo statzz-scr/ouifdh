@@ -121,6 +121,44 @@ struct RealitySpatialView: UIViewRepresentable {
         }
 
         private var isButtonActive = false
+        private var lastAirTapTime: TimeInterval = 0
+
+        /// Mid-air finger poke/tap: checks if the user's index finger touches the floating 3D window plane.
+        private func checkAirFingerPoke(anchor: AnchorEntity, frame: ARFrame) {
+            guard let arView, let hand = parent.handTracker.hands.first, !hand.isPinching else { return }
+            let now = frame.timestamp
+            guard now - lastAirTapTime > 0.45 else { return }
+
+            let screenPt = CGPoint(x: hand.position.x * arView.bounds.width, y: hand.position.y * arView.bounds.height)
+            guard let hitEntity = arView.entity(at: screenPt),
+                  (hitEntity == windowEntity || hitEntity.parent == windowEntity) else {
+                return
+            }
+
+            let cam = frame.camera.transform
+            let camPos = SIMD3<Float>(cam.columns.3.x, cam.columns.3.y, cam.columns.3.z)
+            let windowDist = simd_length(anchor.position - camPos)
+
+            // Trigger when hand LiDAR depth reaches the window plane (within 18 cm)
+            if let handDepth = hand.depthMeters, abs(handDepth - windowDist) < 0.18 {
+                lastAirTapTime = now
+                toggleWindowButton()
+            }
+        }
+
+        private func toggleWindowButton() {
+            isButtonActive.toggle()
+            if let entity = windowEntity {
+                var mat = UnlitMaterial()
+                mat.color = .init(tint: isButtonActive
+                    ? UIColor(red: 0.10, green: 0.62, blue: 0.45, alpha: 0.95)
+                    : UIColor(red: 0.08, green: 0.14, blue: 0.36, alpha: 0.94))
+                entity.model?.materials = [mat]
+            }
+            DispatchQueue.main.async {
+                self.parent.statusText = self.isButtonActive ? "Air Tap: ON" : "Air Tap: OFF"
+            }
+        }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let arView else { return }
