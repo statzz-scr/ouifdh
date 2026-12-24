@@ -121,6 +121,27 @@ struct RealitySpatialView: UIViewRepresentable {
             return true
         }
 
+        private var isButtonActive = false
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard let arView else { return }
+            let location = gesture.location(in: arView)
+            let hits = arView.hitTest(location)
+            if hits.contains(where: { $0.entity == windowEntity }) {
+                isButtonActive.toggle()
+                if let entity = windowEntity {
+                    var mat = UnlitMaterial()
+                    mat.color = .init(tint: isButtonActive
+                        ? UIColor(red: 0.10, green: 0.62, blue: 0.45, alpha: 0.95)
+                        : UIColor(red: 0.08, green: 0.14, blue: 0.36, alpha: 0.94))
+                    entity.model?.materials = [mat]
+                }
+                DispatchQueue.main.async {
+                    self.parent.statusText = self.isButtonActive ? "Window Button: ON" : "Window Button: OFF"
+                }
+            }
+        }
+
         // MARK: - Direct Touchscreen Testing Gestures
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
