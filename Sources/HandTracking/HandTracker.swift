@@ -113,7 +113,12 @@ final class HandTracker: ObservableObject {
                     }
                     self.smoothedPoints[idx] = smoothed
 
-                    let depth = self.sampleDepth(at: smoothed, in: depthMap)
+                    // Sample LiDAR depth at the solid palm center (nearest of 5x5 patch)
+                    let palmCenter = CGPoint(
+                        x: (wrist.location.x + middleMCP.location.x) * 0.5,
+                        y: 1.0 - (wrist.location.y + middleMCP.location.y) * 0.5
+                    )
+                    let depth = self.sampleNearestDepth(around: palmCenter, in: depthMap)
                     nextHands.append(TrackedHand(
                         id: idx,
                         position: smoothed,
