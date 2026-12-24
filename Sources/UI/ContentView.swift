@@ -62,24 +62,6 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
 
-            // Crisp live hand pinch reticles (0, 1, or 2 hands)
-            GeometryReader { geo in
-                ForEach(handTracker.hands) { hand in
-                    Circle()
-                        .strokeBorder(hand.isPinching ? Color.cyan : Color.white.opacity(0.8), lineWidth: hand.isPinching ? 3 : 1.5)
-                        .background(
-                            Circle().fill(hand.isPinching ? Color.cyan.opacity(0.35) : Color.clear)
-                        )
-                        .frame(width: hand.isPinching ? 18 : 26, height: hand.isPinching ? 18 : 26)
-                        .position(
-                            x: hand.position.x * geo.size.width,
-                            y: hand.position.y * geo.size.height
-                        )
-                }
-            }
-            .allowsHitTesting(false)
-            .ignoresSafeArea()
-
             // Minimal bottom-left HUD
             HStack(spacing: 8) {
                 Button {
