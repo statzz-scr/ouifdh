@@ -500,22 +500,3 @@ struct RealitySpatialView: UIViewRepresentable {
         }
     }
 }
- sampleCenterDepth(frame: ARFrame) -> Float? {
-            guard let depthMap = (frame.smoothedSceneDepth ?? frame.sceneDepth)?.depthMap else {
-                return nil
-            }
-            CVPixelBufferLockBaseAddress(depthMap, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
-
-            let width = CVPixelBufferGetWidth(depthMap)
-            let height = CVPixelBufferGetHeight(depthMap)
-            guard width > 0, height > 0, let baseAddress = CVPixelBufferGetBaseAddress(depthMap) else {
-                return nil
-            }
-
-            let buffer = baseAddress.assumingMemoryBound(to: Float32.self)
-            let d = buffer[(height / 2) * width + (width / 2)]
-            return (d.isFinite && d > 0.05 && d < 12.0) ? d : nil
-        }
-    }
-}
