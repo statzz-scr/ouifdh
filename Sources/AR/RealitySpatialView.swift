@@ -139,8 +139,8 @@ struct RealitySpatialView: UIViewRepresentable {
             let camPos = SIMD3<Float>(cam.columns.3.x, cam.columns.3.y, cam.columns.3.z)
             let windowDist = simd_length(anchor.position - camPos)
 
-            // Trigger when hand LiDAR depth reaches the window plane (within 18 cm)
-            if let handDepth = hand.depthMeters, abs(handDepth - windowDist) < 0.18 {
+            // Trigger when hand LiDAR depth reaches the window plane (within 25 cm)
+            if let handDepth = hand.depthMeters, abs(handDepth - windowDist) < 0.25 {
                 lastAirTapTime = now
                 toggleWindowButton()
             }
